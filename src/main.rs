@@ -32,6 +32,7 @@ pub struct Config {
 	banned_domains: HashSet<String>,
 	server_redirs: HashMap<ComId, ComId>,
 	ticket_signature_info: Option<TicketSignInfo>,
+	enable_ticket_v4: bool,
 	stat_server_host_and_port: Option<(String, String)>,
 	stat_server_path: String,
 	stat_server_cache_life: u32,
@@ -50,6 +51,7 @@ impl Config {
 			banned_domains: HashSet::new(),
 			server_redirs: HashMap::new(),
 			ticket_signature_info: None,
+			enable_ticket_v4: false,
 			stat_server_host_and_port: None,
 			stat_server_path: "rpcn_stats".to_string(),
 			stat_server_cache_life: 0,
@@ -181,6 +183,8 @@ impl Config {
 			}
 		}
 
+		set_bool("EnableTicketV4", &mut self.enable_ticket_v4);
+
 		let mut run_stat_server = false;
 		set_bool("StatServer", &mut run_stat_server);
 
@@ -271,6 +275,10 @@ impl Config {
 
 	pub fn get_ticket_signing_info(&self) -> &Option<TicketSignInfo> {
 		&self.ticket_signature_info
+	}
+
+	pub fn is_ticket_v4_enabled(&self) -> bool {
+		self.enable_ticket_v4
 	}
 
 	pub fn get_stat_server_binds(&self) -> &Option<(String, String)> {

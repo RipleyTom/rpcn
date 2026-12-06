@@ -1,7 +1,9 @@
 use std::io::Cursor;
 use tokio::fs;
 
+use crate::server::client::ticket::TicketVersion;
 use crate::server::client::*;
+use tracing::debug;
 
 const SCE_NP_BASIC_PRESENCE_TITLE_SIZE_MAX: usize = 128;
 const SCE_NP_BASIC_PRESENCE_EXTENDED_STATUS_SIZE_MAX: usize = 192;
@@ -86,6 +88,38 @@ impl Client {
 		Ok(ErrorType::NoError)
 	}
 
+	// Decides which ticket version a RequestTicket asks for from the bytes left after the cookie.
+	// Nothing left means 2.1; a single byte 4 means PS Vita 4.0 (only when `v4_enabled`, otherwise a 2.1 ticket is issued).
+	// Any other value, or a cookie over 65535 bytes with 4.0 (the cookie item has a u16 length), does not fit the constraints of the
+	// request: InvalidInput rather than Malformed, which closes the connection, as the request is well formed.
+	fn parse_ticket_version(data: &StreamExtractor, cookie: &[u8], v4_enabled: bool) -> Result<TicketVersion, ErrorType> {
+		if data.remaining() == 0 {
+			return Ok(TicketVersion::V21);
+		}
+
+		let version_byte = data.get::<u8>();
+		debug!("RequestTicket version byte {}", version_byte);
+
+		match version_byte {
+			4 if !v4_enabled => {
+				info!("4.0 ticket requested but EnableTicketV4 is disabled, issuing a 2.1 ticket");
+				Ok(TicketVersion::V21)
+			}
+			4 if cookie.len() > u16::MAX as usize => {
+				warn!("4.0 ticket requested with a cookie of {} bytes, the 4.0 cookie item holds at most 65535", cookie.len());
+				Err(ErrorType::InvalidInput)
+			}
+			4 => Ok(TicketVersion::V40),
+			_ => {
+				warn!("RequestTicket with unknown version byte {}", version_byte);
+				Err(ErrorType::InvalidInput)
+			}
+		}
+	}
+
+	// RequestTicket: service id string, cookie (u32 length + data), then an optional trailing version byte (4 = PS Vita 4.0
+	// ticket, absent = 2.1). The protocol version is not bumped: stock clients never send the byte and servers without this
+	// change ignore trailing bytes, so both keep working with each other (RPCS3 requires an exact protocol version match).
 	pub fn req_ticket(&mut self, data: &mut StreamExtractor, reply: &mut Vec<u8>) -> Result<ErrorType, ErrorType> {
 		let service_id = data.get_string(false);
 		let cookie = data.get_rawdata();
@@ -94,6 +128,9 @@ impl Client {
 			warn!("Error while extracting data from RequestTicket command");
 			return Err(ErrorType::Malformed);
 		}
+
+		let config = self.config.read();
+		let version = Client::parse_ticket_version(data, &cookie, config.is_ticket_v4_enabled())?;
 
 		info!("Requested a ticket for <{}>", service_id);
 
@@ -108,12 +145,7 @@ impl Client {
 			self.shared.game_tracker.increase_count_ticket(&service_id);
 		}
 
-		let ticket;
-		{
-			let config = self.config.read();
-			let sign_info = config.get_ticket_signing_info();
-			ticket = Ticket::new(self.client_info.user_id as u64, &self.client_info.npid, &service_id, cookie, sign_info);
-		}
+		let ticket = Ticket::new(self.client_info.user_id as u64, &self.client_info.npid, &service_id, cookie, config.get_ticket_signing_info(), version);
 		let ticket_blob = ticket.generate_blob();
 
 		Client::add_data_packet(reply, &ticket_blob);
@@ -288,5 +320,47 @@ impl Client {
 	pub async fn reset_state(&mut self) -> Result<ErrorType, ErrorType> {
 		Client::clean_user_state(self).await;
 		Ok(ErrorType::NoError)
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	fn parse(trailing: &[u8], cookie: &[u8], v4_enabled: bool) -> Result<TicketVersion, ErrorType> {
+		Client::parse_ticket_version(&StreamExtractor::new(trailing.to_vec()), cookie, v4_enabled)
+	}
+
+	#[test]
+	fn ticket_version_absent_is_21() {
+		assert!(matches!(parse(&[], &[], true), Ok(TicketVersion::V21)));
+		assert!(matches!(parse(&[], &[1, 2], true), Ok(TicketVersion::V21)));
+		assert!(matches!(parse(&[], &[], false), Ok(TicketVersion::V21)));
+	}
+
+	#[test]
+	fn ticket_version_4_is_40() {
+		assert!(matches!(parse(&[4], &[], true), Ok(TicketVersion::V40)));
+	}
+
+	#[test]
+	fn ticket_version_other_value_is_error() {
+		for v in [0u8, 1, 3, 5, 0x21, 0xff] {
+			assert!(matches!(parse(&[v], &[], true), Err(ErrorType::InvalidInput)), "version byte {}", v);
+		}
+	}
+
+	#[test]
+	fn ticket_version_40_with_cookie() {
+		assert!(matches!(parse(&[4], &[1], true), Ok(TicketVersion::V40)));
+		assert!(matches!(parse(&[4], &vec![0; 65535], true), Ok(TicketVersion::V40)));
+		assert!(matches!(parse(&[4], &vec![0; 65536], true), Err(ErrorType::InvalidInput)));
+	}
+
+	#[test]
+	fn ticket_version_gate_off_is_21() {
+		assert!(matches!(parse(&[4], &[], false), Ok(TicketVersion::V21)));
+		// disabled: behaves as before the change, the cookie is kept in the 2.1 ticket
+		assert!(matches!(parse(&[4], &[1], false), Ok(TicketVersion::V21)));
 	}
 }

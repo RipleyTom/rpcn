@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+### Added
+
+- Optional PS Vita (ticket version 4.0) tickets: a client may append a version byte (4) to RequestTicket; enabled with `EnableTicketV4` (default false), otherwise a 2.1 ticket is issued as before
+
+
 ## [1.12.1] - 2026-10-20
 ### Changed
 
