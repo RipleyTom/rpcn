@@ -33,6 +33,11 @@ impl StreamExtractor {
 		self.error.get()
 	}
 
+	// Number of bytes not consumed yet
+	pub fn remaining(&self) -> usize {
+		self.vec.len() - self.i.get()
+	}
+
 	pub fn get<T: PrimInt>(&self) -> T {
 		let size = mem::size_of::<T>();
 
