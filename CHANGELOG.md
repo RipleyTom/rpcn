@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 ### Added
 
-- Optional PS Vita (ticket version 4.0) tickets: a client may append a version byte (4) to RequestTicket; enabled with `EnableTicketV4` (default false), otherwise a 2.1 ticket is issued as before
+- Experimental PS Vita (v4.0) ticket support. Client RequestTicket specifies the version via a byte (4)
 
 
 ## [1.12.1] - 2026-10-20
