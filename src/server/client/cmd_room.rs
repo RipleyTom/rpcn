@@ -5,6 +5,8 @@ use prost::Message;
 use crate::server::client::*;
 use crate::server::stream_extractor::protobuf_helpers::{ProtobufMaker, ProtobufVerifier};
 
+const SCE_NP_MATCHING2_CHAT_MSG_MAX_SIZE: usize = 1024;
+
 impl Client {
 	pub fn req_create_room(&mut self, data: &mut StreamExtractor, reply: &mut Vec<u8>) -> Result<ErrorType, ErrorType> {
 		let (com_id, create_req) = self.get_com_and_pb::<CreateJoinRoomRequest>(data)?;
@@ -312,8 +314,7 @@ impl Client {
 	async fn send_room_message_generic(&mut self, data: &mut StreamExtractor, notif_type: NotificationType) -> Result<ErrorType, ErrorType> {
 		let (com_id, msg_req) = self.get_com_and_pb::<SendRoomMessageRequest>(data)?;
 
-		// SCE_NP_MATCHING2_CHAT_MSG_MAX_SIZE
-		if matches!(notif_type, NotificationType::RoomChatMessageReceived) && msg_req.msg.len() > 1024 {
+		if matches!(notif_type, NotificationType::RoomChatMessageReceived) && msg_req.msg.len() > SCE_NP_MATCHING2_CHAT_MSG_MAX_SIZE {
 			warn!("User tried to send a room chat message that is too big!");
 			return Ok(ErrorType::InvalidInput);
 		}
