@@ -5,6 +5,8 @@ use prost::Message;
 use crate::server::client::*;
 use crate::server::stream_extractor::protobuf_helpers::{ProtobufMaker, ProtobufVerifier};
 
+const SCE_NP_MATCHING2_CHAT_MSG_MAX_SIZE: usize = 1024;
+
 impl Client {
 	pub fn req_create_room(&mut self, data: &mut StreamExtractor, reply: &mut Vec<u8>) -> Result<ErrorType, ErrorType> {
 		let (com_id, create_req) = self.get_com_and_pb::<CreateJoinRoomRequest>(data)?;
@@ -302,7 +304,27 @@ impl Client {
 	}
 
 	pub async fn req_send_room_message(&mut self, data: &mut StreamExtractor) -> Result<ErrorType, ErrorType> {
+		self.send_room_message_generic(data, NotificationType::RoomMessageReceived).await
+	}
+
+	pub async fn req_send_room_chat_message(&mut self, data: &mut StreamExtractor) -> Result<ErrorType, ErrorType> {
+		self.send_room_message_generic(data, NotificationType::RoomChatMessageReceived).await
+	}
+
+	async fn send_room_message_generic(&mut self, data: &mut StreamExtractor, notif_type: NotificationType) -> Result<ErrorType, ErrorType> {
 		let (com_id, msg_req) = self.get_com_and_pb::<SendRoomMessageRequest>(data)?;
+
+		if matches!(notif_type, NotificationType::RoomChatMessageReceived) {
+			if msg_req.msg.len() > SCE_NP_MATCHING2_CHAT_MSG_MAX_SIZE {
+				warn!("User tried to send a room chat message that is too big!");
+				return Ok(ErrorType::InvalidInput);
+			}
+
+			if std::str::from_utf8(&msg_req.msg).is_err() {
+				warn!("User tried to send a room chat message that is not valid UTF-8!");
+				return Ok(ErrorType::InvalidInput);
+			}
+		}
 
 		let room_id = msg_req.room_id;
 		let (notif, member_id, users);
@@ -365,7 +387,7 @@ impl Client {
 			n_msg.extend(&room_id.to_le_bytes());
 			n_msg.extend(&member_id.to_le_bytes());
 			Client::add_data_packet(&mut n_msg, &finished_data);
-			notif = Client::create_notification(NotificationType::RoomMessageReceived, &n_msg);
+			notif = Client::create_notification(notif_type, &n_msg);
 		}
 
 		let cast_type = msg_req.cast_type.get_verified()?;
